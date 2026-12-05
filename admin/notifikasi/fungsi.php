@@ -1,34 +1,11 @@
-
 <?php
-
-/**
- * Membuat atau memperbarui notifikasi stok untuk seluruh Admin.
- *
- * Aturan:
- * - Stok 0      : STOK HABIS
- * - Stok 1-10   : STOK MENIPIS
- * - Stok > 10   : STOK NORMAL
- *
- * File ini tidak melakukan commit atau rollback.
- * Pemanggil dapat menjalankannya di dalam transaksi database.
- */
-
-function perbaruiNotifikasiStok($conn, $idBarang) {
-
+function perbaruiNotifikasiStok($conn, $idBarang)
+{
     $idBarang = (int)$idBarang;
 
-    if ($idBarang < 1) {
-        return false;
-    }
-
-    // Ambil informasi barang
     $stmtBarang = mysqli_prepare(
         $conn,
-        "SELECT
-            id_barang,
-            nama_barang,
-            sku,
-            stok_gudang
+        "SELECT id_barang, nama_barang, sku, stok_gudang
          FROM barang
          WHERE id_barang = ?
          LIMIT 1"
@@ -38,243 +15,156 @@ function perbaruiNotifikasiStok($conn, $idBarang) {
         return false;
     }
 
-    mysqli_stmt_bind_param(
-        $stmtBarang,
-        "i",
-        $idBarang
-    );
-
+    mysqli_stmt_bind_param($stmtBarang, "i", $idBarang);
     if (!mysqli_stmt_execute($stmtBarang)) {
         mysqli_stmt_close($stmtBarang);
         return false;
     }
 
-    $resultBarang = mysqli_stmt_get_result($stmtBarang);
-    $barang = mysqli_fetch_assoc($resultBarang);
-
+    $barang = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtBarang));
     mysqli_stmt_close($stmtBarang);
 
     if (!$barang) {
         return false;
     }
 
-    $namaBarang = $barang["nama_barang"];
-    $sku = $barang["sku"];
     $stok = (int)$barang["stok_gudang"];
+    $statusBaru = $stok <= 0 ? "HABIS" : ($stok <= 10 ? "MENIPIS" : "NORMAL");
+    $namaBarang = $barang["nama_barang"];
+    $sku = $barang["sku"] ?? "-";
+    $marker = "[ID_BARANG:" . $idBarang . "]";
 
-    // Tentukan kondisi stok
-    if ($stok === 0) {
-
-        $judul = "Stok Habis";
-
-        $pesan = "Stok barang " . $namaBarang .
-            " (SKU: " . $sku . ") telah habis. " .
-            "Stok gudang saat ini: 0 unit.";
-
-        $kondisi = "HABIS";
-
-    } elseif ($stok >= 1 && $stok <= 10) {
-
-        $judul = "Stok Menipis";
-
-        $pesan = "Stok barang " . $namaBarang .
-            " (SKU: " . $sku . ") sedang menipis. " .
-            "Stok gudang saat ini: " . $stok . " unit.";
-
-        $kondisi = "MENIPIS";
-
-    } else {
-
-        $judul = "Stok Kembali Normal";
-
-        $pesan = "Stok barang " . $namaBarang .
-            " (SKU: " . $sku . ") telah kembali normal. " .
-            "Stok gudang saat ini: " . $stok . " unit.";
-
-        $kondisi = "NORMAL";
-    }
-
-    // Penanda ID barang agar notifikasi tidak tercampur
-    // dengan barang lain yang memiliki nama serupa.
-    $penanda = "[ID_BARANG:" . $idBarang . "]";
-
-    $pesanLengkap = $pesan . " " . $penanda;
-
-    // Ambil seluruh akun Admin
-    $queryAdmin = mysqli_prepare(
+    $stmtAdmin = mysqli_prepare(
         $conn,
-        "SELECT id_user
-         FROM users
-         WHERE role = 'admin'"
+        "SELECT id_user FROM users WHERE LOWER(role) = 'admin'"
     );
-
-    if (!$queryAdmin) {
+    if (!$stmtAdmin || !mysqli_stmt_execute($stmtAdmin)) {
+        if ($stmtAdmin) mysqli_stmt_close($stmtAdmin);
         return false;
     }
 
-    if (!mysqli_stmt_execute($queryAdmin)) {
-        mysqli_stmt_close($queryAdmin);
-        return false;
-    }
-
-    $resultAdmin = mysqli_stmt_get_result($queryAdmin);
-
+    $resultAdmin = mysqli_stmt_get_result($stmtAdmin);
     $berhasil = true;
 
     while ($admin = mysqli_fetch_assoc($resultAdmin)) {
-
         $idAdmin = (int)$admin["id_user"];
-
-        // Cari notifikasi stok terakhir untuk barang ini
-        $cari = mysqli_prepare(
+        $stmtLama = mysqli_prepare(
             $conn,
-            "SELECT
-                id_notifikasi,
-                judul,
-                pesan,
-                status
+            "SELECT id_notifikasi, judul, pesan, status
              FROM notifikasi
-             WHERE id_user = ?
-             AND kategori = 'STOK'
-             AND pesan LIKE ?
-             ORDER BY id_notifikasi DESC
+             WHERE id_user = ? AND kategori = 'STOK' AND pesan LIKE ?
+             ORDER BY tanggal DESC, id_notifikasi DESC
              LIMIT 1"
         );
-
-        if (!$cari) {
+        if (!$stmtLama) {
             $berhasil = false;
+            break;
+        }
+
+        $pola = "%" . $marker . "%";
+        mysqli_stmt_bind_param($stmtLama, "is", $idAdmin, $pola);
+        if (!mysqli_stmt_execute($stmtLama)) {
+            mysqli_stmt_close($stmtLama);
+            $berhasil = false;
+            break;
+        }
+        $lama = mysqli_fetch_assoc(mysqli_stmt_get_result($stmtLama));
+        mysqli_stmt_close($stmtLama);
+
+        if ($statusBaru === "NORMAL") {
+            if ($lama && $lama["status"] !== "DIBACA") {
+                $stmtPulih = mysqli_prepare(
+                    $conn,
+                    "UPDATE notifikasi SET status = 'DIBACA' WHERE id_notifikasi = ?"
+                );
+                if (!$stmtPulih) { $berhasil = false; break; }
+                $idNotifikasi = (int)$lama["id_notifikasi"];
+                mysqli_stmt_bind_param($stmtPulih, "i", $idNotifikasi);
+                if (!mysqli_stmt_execute($stmtPulih)) $berhasil = false;
+                mysqli_stmt_close($stmtPulih);
+                if (!$berhasil) break;
+            }
             continue;
         }
 
-        $pola = "%" . $penanda . "%";
+        $judul = $statusBaru === "HABIS" ? "Stok Barang Habis" : "Stok Barang Menipis";
+        $pesan = "Stok gudang " . $namaBarang . " (SKU: " . $sku . ") " .
+            ($statusBaru === "HABIS" ? "telah habis." : "tersisa " . $stok . " unit.") .
+            " " . $marker;
 
-        mysqli_stmt_bind_param(
-            $cari,
-            "is",
-            $idAdmin,
-            $pola
-        );
-
-        if (!mysqli_stmt_execute($cari)) {
-            mysqli_stmt_close($cari);
-            $berhasil = false;
-            continue;
-        }
-
-        $resultCari = mysqli_stmt_get_result($cari);
-        $notifikasiLama = mysqli_fetch_assoc($resultCari);
-
-        mysqli_stmt_close($cari);
-
-        // Jika stok kembali normal
-        if ($kondisi === "NORMAL") {
-
-            // Tidak perlu membuat notifikasi normal
-            // jika sebelumnya belum pernah ada peringatan.
-            if (!$notifikasiLama) {
-                continue;
+        if ($lama) {
+            // Perbarui notifikasi hanya jika kondisi stok berubah.
+            $pesanLama = (string)$lama["pesan"];
+            $statusLama = strpos($pesanLama, "telah habis") !== false ? "HABIS" : "MENIPIS";
+            if ($statusLama !== $statusBaru || $lama["status"] === "DIBACA") {
+                $stmtUpdate = mysqli_prepare(
+                    $conn,
+                    "UPDATE notifikasi
+                     SET judul = ?, pesan = ?, tanggal = NOW(), status = 'BELUM_DIBACA'
+                     WHERE id_notifikasi = ?"
+                );
+                if (!$stmtUpdate) { $berhasil = false; break; }
+                $idNotifikasi = (int)$lama["id_notifikasi"];
+                mysqli_stmt_bind_param($stmtUpdate, "ssi", $judul, $pesan, $idNotifikasi);
+                if (!mysqli_stmt_execute($stmtUpdate)) $berhasil = false;
+                mysqli_stmt_close($stmtUpdate);
+                if (!$berhasil) break;
             }
-
-            // Jika sebelumnya sudah normal, tidak perlu diperbarui lagi.
-            if ($notifikasiLama["judul"] === "Stok Kembali Normal") {
-                continue;
-            }
-
-            $statusBaru = "DIBACA";
-
         } else {
-
-            // Jika kondisi dan jumlah stok tidak berubah,
-            // pertahankan status baca sebelumnya.
-            if (
-                $notifikasiLama &&
-                $notifikasiLama["judul"] === $judul &&
-                $notifikasiLama["pesan"] === $pesanLengkap
-            ) {
-                continue;
-            }
-
-            // Peringatan baru atau perubahan kondisi stok
-            // harus ditampilkan sebagai belum dibaca.
-            $statusBaru = "BELUM_DIBACA";
-        }
-
-        // Jika notifikasi sebelumnya sudah ada, perbarui.
-        if ($notifikasiLama) {
-
-            $idNotifikasi = (int)$notifikasiLama["id_notifikasi"];
-
-            $update = mysqli_prepare(
+            $stmtInsert = mysqli_prepare(
                 $conn,
-                "UPDATE notifikasi
-                 SET judul = ?,
-                     pesan = ?,
-                     tanggal = NOW(),
-                     status = ?
-                 WHERE id_notifikasi = ?
-                 AND id_user = ?"
+                "INSERT INTO notifikasi (id_user, judul, pesan, kategori, tanggal, status)
+                 VALUES (?, ?, ?, 'STOK', NOW(), 'BELUM_DIBACA')"
             );
-
-            if (!$update) {
-                $berhasil = false;
-                continue;
-            }
-
-            mysqli_stmt_bind_param(
-                $update,
-                "sssii",
-                $judul,
-                $pesanLengkap,
-                $statusBaru,
-                $idNotifikasi,
-                $idAdmin
-            );
-
-            if (!mysqli_stmt_execute($update)) {
-                $berhasil = false;
-            }
-
-            mysqli_stmt_close($update);
-
-        } else {
-
-            // Buat notifikasi pertama untuk barang ini
-            $insert = mysqli_prepare(
-                $conn,
-                "INSERT INTO notifikasi (
-                    id_user,
-                    judul,
-                    pesan,
-                    kategori,
-                    tanggal,
-                    status
-                ) VALUES (?, ?, ?, 'STOK', NOW(), 'BELUM_DIBACA')"
-            );
-
-            if (!$insert) {
-                $berhasil = false;
-                continue;
-            }
-
-            mysqli_stmt_bind_param(
-                $insert,
-                "iss",
-                $idAdmin,
-                $judul,
-                $pesanLengkap
-            );
-
-            if (!mysqli_stmt_execute($insert)) {
-                $berhasil = false;
-            }
-
-            mysqli_stmt_close($insert);
+            if (!$stmtInsert) { $berhasil = false; break; }
+            mysqli_stmt_bind_param($stmtInsert, "iss", $idAdmin, $judul, $pesan);
+            if (!mysqli_stmt_execute($stmtInsert)) $berhasil = false;
+            mysqli_stmt_close($stmtInsert);
+            if (!$berhasil) break;
         }
     }
 
-    mysqli_stmt_close($queryAdmin);
-
+    mysqli_stmt_close($stmtAdmin);
     return $berhasil;
 }
 
-?>
+/**
+ * Membuat notifikasi aktivitas hanya untuk semua akun Admin.
+ * Dipanggil sebelum COMMIT agar notifikasi ikut rollback jika transaksi gagal.
+ */
+function buatNotifikasiAdmin($conn, $judul, $pesan, $kategori)
+{
+    $stmtAdmin = mysqli_prepare(
+        $conn,
+        "SELECT id_user FROM users WHERE LOWER(role) = 'admin'"
+    );
+    if (!$stmtAdmin || !mysqli_stmt_execute($stmtAdmin)) {
+        if ($stmtAdmin) mysqli_stmt_close($stmtAdmin);
+        return false;
+    }
+
+    $resultAdmin = mysqli_stmt_get_result($stmtAdmin);
+    $stmtInsert = mysqli_prepare(
+        $conn,
+        "INSERT INTO notifikasi (id_user, judul, pesan, kategori, tanggal, status)
+         VALUES (?, ?, ?, ?, NOW(), 'BELUM_DIBACA')"
+    );
+    if (!$stmtInsert) {
+        mysqli_stmt_close($stmtAdmin);
+        return false;
+    }
+
+    $berhasil = true;
+    while ($admin = mysqli_fetch_assoc($resultAdmin)) {
+        $idAdmin = (int)$admin["id_user"];
+        mysqli_stmt_bind_param($stmtInsert, "isss", $idAdmin, $judul, $pesan, $kategori);
+        if (!mysqli_stmt_execute($stmtInsert)) {
+            $berhasil = false;
+            break;
+        }
+    }
+
+    mysqli_stmt_close($stmtInsert);
+    mysqli_stmt_close($stmtAdmin);
+    return $berhasil;
+}

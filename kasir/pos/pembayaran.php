@@ -10,6 +10,7 @@ if (
 }
 
 require_once "../../config/koneksi.php";
+require_once "../../admin/notifikasi/fungsi.php";
 
 if (empty($_SESSION["keranjang"]) || !is_array($_SESSION["keranjang"])) {
     header("Location: keranjang.php");
@@ -65,6 +66,7 @@ foreach ($_SESSION["keranjang"] as $id => $jumlah) {
     $totalBelanja += $produk["subtotal"];
     $daftarProduk[] = $produk;
 }
+
 mysqli_stmt_close($stmtProduk);
 
 // Proses pembayaran.
@@ -101,12 +103,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && $error === "") {
                         "SELECT nama_barang, harga_jual, harga_modal, stok_kasir, status
                          FROM barang WHERE id_barang = ? FOR UPDATE"
                     );
+
                     $stmtDetail = mysqli_prepare(
                         $conn,
                         "INSERT INTO detail_transaksi
                          (id_transaksi, id_barang, qty, harga, harga_modal, subtotal)
                          VALUES (?, ?, ?, ?, ?, ?)"
                     );
+
                     $stmtUpdateStok = mysqli_prepare(
                         $conn,
                         "UPDATE barang SET stok_kasir = stok_kasir - ?
@@ -120,15 +124,22 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && $error === "") {
                     // Kunci semua produk lebih dahulu, hitung ulang total berdasarkan harga terkini.
                     $produkTerkunci = [];
                     $totalFinal = 0.0;
+
                     foreach ($_SESSION["keranjang"] as $id => $jumlah) {
                         $id = (int) $id;
                         $jumlah = (int) $jumlah;
+
                         mysqli_stmt_bind_param($stmtKunci, "i", $id);
                         mysqli_stmt_execute($stmtKunci);
                         $res = mysqli_stmt_get_result($stmtKunci);
                         $row = mysqli_fetch_assoc($res);
 
-                        if (!$row || $row["status"] !== "AKTIF" || $jumlah <= 0 || (int)$row["stok_kasir"] < $jumlah) {
+                        if (
+                            !$row ||
+                            $row["status"] !== "AKTIF" ||
+                            $jumlah <= 0 ||
+                            (int)$row["stok_kasir"] < $jumlah
+                        ) {
                             throw new Exception("Stok atau status produk berubah. Silakan kembali ke keranjang.");
                         }
 
@@ -157,6 +168,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && $error === "") {
                          (kode_transaksi, id_user, tanggal, total, metode_pembayaran, status, uang_diterima, kembalian)
                          VALUES (?, ?, ?, ?, ?, 'SELESAI', ?, ?)"
                     );
+
                     if (!$stmtTransaksi) {
                         throw new Exception("Gagal menyiapkan penyimpanan transaksi.");
                     }
@@ -176,6 +188,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && $error === "") {
                     if (!mysqli_stmt_execute($stmtTransaksi)) {
                         throw new Exception("Gagal menyimpan transaksi: " . mysqli_stmt_error($stmtTransaksi));
                     }
+
                     $idTransaksi = mysqli_insert_id($conn);
                     mysqli_stmt_close($stmtTransaksi);
 
@@ -186,6 +199,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && $error === "") {
                           referensi_tabel, referensi_id, keterangan, tanggal)
                          VALUES (?, ?, 'PENJUALAN', 'KASIR', ?, ?, ?, 'transaksi', ?, ?, ?)"
                     );
+
                     if (!$stmtRiwayat) {
                         throw new Exception("Gagal menyiapkan riwayat stok.");
                     }
@@ -209,16 +223,28 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && $error === "") {
                             $hargaModal,
                             $subtotal
                         );
+
                         if (!mysqli_stmt_execute($stmtDetail)) {
                             throw new Exception("Gagal menyimpan detail produk.");
                         }
 
-                        mysqli_stmt_bind_param($stmtUpdateStok, "iii", $jumlah, $id, $jumlah);
-                        if (!mysqli_stmt_execute($stmtUpdateStok) || mysqli_stmt_affected_rows($stmtUpdateStok) !== 1) {
+                        mysqli_stmt_bind_param(
+                            $stmtUpdateStok,
+                            "iii",
+                            $jumlah,
+                            $id,
+                            $jumlah
+                        );
+
+                        if (
+                            !mysqli_stmt_execute($stmtUpdateStok) ||
+                            mysqli_stmt_affected_rows($stmtUpdateStok) !== 1
+                        ) {
                             throw new Exception("Gagal memperbarui stok kasir.");
                         }
 
                         $keterangan = "Penjualan melalui POS";
+
                         mysqli_stmt_bind_param(
                             $stmtRiwayat,
                             "iiiiiiss",
@@ -231,9 +257,34 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && $error === "") {
                             $keterangan,
                             $tanggal
                         );
+
                         if (!mysqli_stmt_execute($stmtRiwayat)) {
                             throw new Exception("Gagal mencatat riwayat stok.");
                         }
+                    }
+
+                    // Hitung total jenis produk dan unit yang terjual.
+                    $totalJenisProduk = count($produkTerkunci);
+                    $totalUnitTerjual = 0;
+
+                    foreach ($produkTerkunci as $produk) {
+                        $totalUnitTerjual += (int)$produk["jumlah"];
+                    }
+
+                    // Buat notifikasi penjualan untuk Admin.
+                    $pesanNotifikasi = "Transaksi " . $kodeTransaksi .
+                        " berhasil diselesaikan oleh Kasir. Total " .
+                        $totalJenisProduk . " jenis produk dengan jumlah " .
+                        $totalUnitTerjual . " unit. Total penjualan Rp " .
+                        number_format($totalFinal, 0, ",", ".");
+
+                    if (!buatNotifikasiAdmin(
+                        $conn,
+                        "Penjualan Berhasil",
+                        $pesanNotifikasi,
+                        "PENJUALAN"
+                    )) {
+                        throw new Exception("Gagal membuat notifikasi transaksi penjualan.");
                     }
 
                     mysqli_stmt_close($stmtKunci);
@@ -247,10 +298,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && $error === "") {
                         "id_transaksi" => $idTransaksi,
                         "kode_transaksi" => $kodeTransaksi
                     ];
+
                     $_SESSION["keranjang"] = [];
 
                     header("Location: konfirmasi.php?id=" . $idTransaksi);
                     exit;
+
                 } catch (Throwable $e) {
                     mysqli_rollback($conn);
                     $error = $e->getMessage();

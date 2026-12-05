@@ -1,4 +1,3 @@
-
 <?php
 session_start();
 
@@ -75,8 +74,6 @@ $totalBarangKeluar = 0;
 $totalItemMasuk = 0;
 $totalItemDistribusi = 0;
 $totalItemKeluar = 0;
-
-$resultAktivitas = false;
 
 // ==============================
 // QUERY LAPORAN
@@ -259,55 +256,6 @@ if ($error === "") {
     $totalItemKeluar = (int) $dataKeluar["total_item"];
 
     mysqli_stmt_close($stmtKeluar);
-
-    // ------------------------------
-    // RIWAYAT AKTIVITAS OPERASIONAL
-    // ------------------------------
-
-    $sqlAktivitas = "
-        SELECT
-            rs.jenis,
-            rs.lokasi,
-            rs.jumlah,
-            rs.keterangan,
-            rs.tanggal,
-            b.nama_barang,
-            u.nama AS nama_user
-        FROM riwayat_stok rs
-        LEFT JOIN barang b
-            ON rs.id_barang = b.id_barang
-        LEFT JOIN users u
-            ON rs.id_user = u.id_user
-        WHERE 1 = 1
-    ";
-
-    if ($filterAktif) {
-        $sqlAktivitas .= " AND DATE(rs.tanggal) BETWEEN ? AND ?";
-    }
-
-    $sqlAktivitas .= "
-        ORDER BY rs.tanggal DESC, rs.id_riwayat DESC
-        LIMIT 100
-    ";
-
-    $stmtAktivitas = mysqli_prepare($conn, $sqlAktivitas);
-
-    if (!$stmtAktivitas) {
-        die("Gagal mengambil aktivitas operasional: " . mysqli_error($conn));
-    }
-
-    if ($filterAktif) {
-        mysqli_stmt_bind_param(
-            $stmtAktivitas,
-            "ss",
-            $tanggalMulai,
-            $tanggalAkhir
-        );
-    }
-
-    mysqli_stmt_execute($stmtAktivitas);
-
-    $resultAktivitas = mysqli_stmt_get_result($stmtAktivitas);
 }
 
 // ==============================
@@ -324,21 +272,7 @@ function rupiahLaporan($angka)
     );
 }
 
-function jenisAktivitasLaporan($jenis)
-{
-    $daftar = [
-        "BARANG_MASUK" => "Barang Masuk",
-        "DISTRIBUSI" => "Distribusi Stok",
-        "PENJUALAN" => "Penjualan",
-        "BARANG_KELUAR" => "Barang Keluar",
-        "PENYESUAIAN" => "Penyesuaian Stok"
-    ];
-
-    return $daftar[$jenis] ?? $jenis;
-}
-
 ?>
-
 <!DOCTYPE html>
 <html lang="id">
 
@@ -509,8 +443,7 @@ function jenisAktivitasLaporan($jenis)
             </section>
 
             <?php if ($error === ""): ?>
-
-                <!-- RINGKASAN PENJUALAN -->
+                                <!-- RINGKASAN PENJUALAN -->
                 <section class="dashboard-statistics">
 
                     <div class="stat-card">
@@ -570,7 +503,7 @@ function jenisAktivitasLaporan($jenis)
 
                 </section>
 
-                <!-- DETAIL TRANSAKSI OPERASIONAL -->
+                <!-- RINGKASAN AKTIVITAS OPERASIONAL -->
                 <section class="dashboard-information">
 
                     <h2>Ringkasan Aktivitas Operasional</h2>
@@ -635,140 +568,14 @@ function jenisAktivitasLaporan($jenis)
 
                 </section>
 
-                <!-- RIWAYAT AKTIVITAS -->
-                <section class="dashboard-information">
-
-                    <h2>Detail Aktivitas Operasional</h2>
-
-                    <p>
-                        Menampilkan maksimal 100 aktivitas terbaru
-                        berdasarkan periode yang dipilih.
-                    </p>
-
-                    <div class="table-container">
-
-                        <table>
-
-                            <thead>
-                                <tr>
-                                    <th>No</th>
-                                    <th>Aktivitas</th>
-                                    <th>Nama Barang</th>
-                                    <th>Lokasi</th>
-                                    <th>Jumlah</th>
-                                    <th>Pengguna</th>
-                                    <th>Keterangan</th>
-                                    <th>Tanggal</th>
-                                </tr>
-                            </thead>
-
-                            <tbody>
-
-                                <?php if (
-                                    $resultAktivitas &&
-                                    mysqli_num_rows($resultAktivitas) > 0
-                                ): ?>
-
-                                    <?php $no = 1; ?>
-
-                                    <?php while (
-                                        $aktivitas = mysqli_fetch_assoc($resultAktivitas)
-                                    ): ?>
-
-                                        <tr>
-
-                                            <td><?= $no++ ?></td>
-
-                                            <td>
-                                                <?= htmlspecialchars(
-                                                    jenisAktivitasLaporan($aktivitas["jenis"]),
-                                                    ENT_QUOTES,
-                                                    "UTF-8"
-                                                ) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= htmlspecialchars(
-                                                    $aktivitas["nama_barang"] ?? "-",
-                                                    ENT_QUOTES,
-                                                    "UTF-8"
-                                                ) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= htmlspecialchars(
-                                                    $aktivitas["lokasi"] ?? "-",
-                                                    ENT_QUOTES,
-                                                    "UTF-8"
-                                                ) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= number_format(
-                                                    (int)$aktivitas["jumlah"],
-                                                    0,
-                                                    ",",
-                                                    "."
-                                                ) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= htmlspecialchars(
-                                                    $aktivitas["nama_user"] ?? "-",
-                                                    ENT_QUOTES,
-                                                    "UTF-8"
-                                                ) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= htmlspecialchars(
-                                                    $aktivitas["keterangan"] ?? "-",
-                                                    ENT_QUOTES,
-                                                    "UTF-8"
-                                                ) ?>
-                                            </td>
-
-                                            <td>
-                                                <?= htmlspecialchars(
-                                                    date(
-                                                        "d-m-Y H:i",
-                                                        strtotime($aktivitas["tanggal"])
-                                                    ),
-                                                    ENT_QUOTES,
-                                                    "UTF-8"
-                                                ) ?>
-                                            </td>
-
-                                        </tr>
-
-                                    <?php endwhile; ?>
-
-                                <?php else: ?>
-
-                                    <tr>
-                                        <td colspan="8">
-                                            Belum ada aktivitas operasional pada periode ini.
-                                        </td>
-                                    </tr>
-
-                                <?php endif; ?>
-
-                            </tbody>
-
-                        </table>
-
-                    </div>
-
-                </section>
-
             <?php endif; ?>
 
         </main>
 
     </div>
 
+    <script src="../../assets/js/card-tables.js"></script>
 
-<script src="../../assets/js/card-tables.js"></script>
 </body>
 
 </html>

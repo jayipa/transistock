@@ -1,4 +1,3 @@
-
 <?php
 session_start();
 
@@ -169,8 +168,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ) {
                     throw new Exception("Gagal memperbarui stok barang.");
                 }
-
-                // Simpan detail distribusi
+                                // Simpan detail distribusi
                 mysqli_stmt_bind_param(
                     $stmtDetail,
                     "iii",
@@ -235,6 +233,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!perbaruiNotifikasiStok($conn, $idBarang)) {
                     throw new Exception("Gagal memperbarui notifikasi stok.");
                 }
+            }
+
+            // Buat notifikasi aktivitas distribusi untuk Admin
+            $totalJenisBarang = count($items);
+            $totalUnitDistribusi = array_sum($items);
+
+            $pesanNotifikasi = "Distribusi dengan kode " . $kodeDistribusi .
+                " berhasil dilakukan. Sebanyak " . $totalJenisBarang .
+                " jenis barang dengan total " . $totalUnitDistribusi .
+                " unit telah dipindahkan dari gudang ke kasir.";
+
+            if (!buatNotifikasiAdmin(
+                $conn,
+                "Distribusi Stok Berhasil",
+                $pesanNotifikasi,
+                "DISTRIBUSI"
+            )) {
+                throw new Exception("Gagal membuat notifikasi distribusi stok.");
             }
 
             mysqli_commit($conn);

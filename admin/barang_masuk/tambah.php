@@ -1,4 +1,3 @@
-
 <?php
 session_start();
 include "../../config/koneksi.php";
@@ -493,10 +492,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 throw new Exception(mysqli_error($conn));
             }
 
+            // Hitung total barang untuk notifikasi Admin
+            $totalJenisBarang = count($items);
+            $totalUnitMasuk = 0;
+
             // Proses setiap produk
             foreach ($items as $i => $item) {
-
-                if ($item["jenis"] === "baru") {
+                                if ($item["jenis"] === "baru") {
 
                     $id_kategori = $item["id_kategori"];
 
@@ -518,43 +520,42 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         throw new Exception("Kategori produk tidak ditemukan atau sudah nonaktif.");
                     }
 
-                  
-$fotoNama = null;
+                    $fotoNama = null;
 
-if (!empty($fotoSementara[$i])) {
+                    if (!empty($fotoSementara[$i])) {
 
-    // Lokasi folder foto produk
-    $folderFoto = dirname(__DIR__, 2) . "/uploads/barang/";
+                        // Lokasi folder foto produk
+                        $folderFoto = dirname(__DIR__, 2) . "/uploads/barang/";
 
-    // Buat folder jika belum tersedia
-    if (!is_dir($folderFoto)) {
-        mkdir($folderFoto, 0777, true);
-    }
+                        // Buat folder jika belum tersedia
+                        if (!is_dir($folderFoto)) {
+                            mkdir($folderFoto, 0777, true);
+                        }
 
-    // Pastikan folder bisa digunakan
-    if (!is_dir($folderFoto) || !is_writable($folderFoto)) {
-        throw new Exception("Folder uploads/barang tidak tersedia atau tidak memiliki izin akses.");
-    }
+                        // Pastikan folder bisa digunakan
+                        if (!is_dir($folderFoto) || !is_writable($folderFoto)) {
+                            throw new Exception("Folder uploads/barang tidak tersedia atau tidak memiliki izin akses.");
+                        }
 
-    // Nama file foto
-    $namaFile = basename($fotoSementara[$i]["nama"]);
+                        // Nama file foto
+                        $namaFile = basename($fotoSementara[$i]["nama"]);
 
-    // Lokasi tujuan foto
-    $tujuan = $folderFoto . $namaFile;
+                        // Lokasi tujuan foto
+                        $tujuan = $folderFoto . $namaFile;
 
-    // Pindahkan foto yang diunggah
-    if (!move_uploaded_file(
-        $fotoSementara[$i]["tmp"],
-        $tujuan
-    )) {
-        throw new Exception(
-            "Gagal menyimpan foto produk. Periksa lokasi folder dan izin akses."
-        );
-    }
+                        // Pindahkan foto yang diunggah
+                        if (!move_uploaded_file(
+                            $fotoSementara[$i]["tmp"],
+                            $tujuan
+                        )) {
+                            throw new Exception(
+                                "Gagal menyimpan foto produk. Periksa lokasi folder dan izin akses."
+                            );
+                        }
 
-    $fotoNama = $namaFile;
-    $fotoTersimpan[] = $tujuan;
-}
+                        $fotoNama = $namaFile;
+                        $fotoTersimpan[] = $tujuan;
+                    }
 
                     $nama = $item["nama"];
                     $sku = $item["sku"];
@@ -609,6 +610,8 @@ if (!empty($fotoSementara[$i])) {
                 }
 
                 $jumlah = $item["jumlah"];
+                $totalUnitMasuk += $jumlah;
+
                 $stokSesudah = $stokSebelum + $jumlah;
                 $hargaModalBaru = $item["harga_modal"];
 
@@ -666,6 +669,20 @@ if (!empty($fotoSementara[$i])) {
                 }
             }
 
+            // Buat notifikasi aktivitas barang masuk untuk Admin
+            $pesanNotifikasi = "Penerimaan barang dengan kode " . $kode_masuk .
+                " berhasil dicatat. Total " . $totalJenisBarang .
+                " jenis barang dengan jumlah " . $totalUnitMasuk . " unit.";
+
+            if (!buatNotifikasiAdmin(
+                $conn,
+                "Barang Masuk Berhasil",
+                $pesanNotifikasi,
+                "BARANG_MASUK"
+            )) {
+                throw new Exception("Gagal membuat notifikasi barang masuk.");
+            }
+
             mysqli_commit($conn);
 
             header("Location: index.php?pesan=berhasil_ditambahkan");
@@ -696,7 +713,6 @@ if (!empty($fotoSementara[$i])) {
     }
 }
 ?>
-
 <!DOCTYPE html>
 <html lang="id">
 
